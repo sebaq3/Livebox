@@ -155,6 +155,36 @@ async def test_reconfigure_rejects_failed_login(
     assert result["errors"] == {"base": "login_incorrect"}
 
 
+async def test_reauth_updates_saved_password(
+    hass: HomeAssistant, router_session: MockRouterSession
+) -> None:
+    """Save a valid replacement password after a coordinator auth failure."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="192.168.1.1",
+        data=MOCK_USER_INPUT,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_REAUTH,
+            "entry_id": entry.entry_id,
+        },
+    )
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"password": "updated-password"}
+    )
+
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data["password"] == "updated-password"
+
+
 async def test_options_only_configure_tracking_timeout(
     hass: HomeAssistant, config_entry: ConfigEntry
 ) -> None:

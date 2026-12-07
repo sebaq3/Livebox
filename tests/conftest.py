@@ -51,7 +51,7 @@ def router_session() -> Iterator[MockRouterSession]:
             return_value=session,
         ),
         patch(
-            "custom_components.livebox.config_flow._decode_login_material",
+            "custom_components.livebox.auth._decode_login_material",
             return_value=(
                 "0123456789abcdef0123456789abcdef",
                 "0123456789abcdef",
@@ -59,19 +59,7 @@ def router_session() -> Iterator[MockRouterSession]:
             ),
         ),
         patch(
-            "custom_components.livebox.coordinator._decode_login_material",
-            return_value=(
-                "0123456789abcdef0123456789abcdef",
-                "0123456789abcdef",
-                "mock-token",
-            ),
-        ),
-        patch(
-            "custom_components.livebox.config_flow._encode_login_field",
-            return_value="%00",
-        ),
-        patch(
-            "custom_components.livebox.coordinator._encode_login_field",
+            "custom_components.livebox.auth._encode_login_field",
             return_value="%00",
         ),
     ):

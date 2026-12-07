@@ -18,6 +18,13 @@
           "password": "Administratorpassord",
           "port": "Port"
         }
+      },
+      "reauth_confirm": {
+        "title": "Oppdater Livebox-passordet",
+        "description": "Ruteren avviste det lagrede passordet. Skriv inn det gjeldende administratorpassordet.",
+        "data": {
+          "password": "Administratorpassord"
+        }
       }
     },
     "error": {

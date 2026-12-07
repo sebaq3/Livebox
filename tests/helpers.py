@@ -8,10 +8,12 @@ class MockRouterSession:
 
     def __init__(self) -> None:
         self.cookie_jar = _MockCookieJar()
+        self.headers: dict[str, str] = {}
         self.login_success = True
         self.cgi_status = 200
         self.close_count = 0
         self.login_count = 0
+        self.cgi_timeout_count = 0
         self.cgi_responses: list[tuple[int, str]] = []
         self.client_js = self.client_response(
             [("Test phone", "192.168.1.20", "AA:BB:CC:DD:EE:01", "Online")]
@@ -45,6 +47,9 @@ class MockRouterSession:
         if url.endswith("/login.htm") or url.endswith("/network_connected.htm"):
             return _MockResponse(200, "<html></html>")
         if url.endswith("/cgi/cgi_clients.js"):
+            if self.cgi_timeout_count:
+                self.cgi_timeout_count -= 1
+                raise TimeoutError
             if self.cgi_responses:
                 status, body = self.cgi_responses.pop(0)
                 return _MockResponse(status, body)
@@ -53,14 +58,19 @@ class MockRouterSession:
 
     def post(self, url: str, **kwargs: object) -> _MockResponse:
         """Return a response for the router login request."""
-        if url.endswith("/login.cgi") and self.login_success:
+        if url.endswith("/login.cgi"):
             self.login_count += 1
-            self.cookie_jar._cookies.append(type("Cookie", (), {"key": "SID"})())
-            return _MockResponse(302)
+            if self.login_success:
+                self.cookie_jar._cookies.append(type("Cookie", (), {"key": "SID"})())
+                return _MockResponse(302)
         return _MockResponse(200)
 
     async def close(self) -> None:
         """Close the mocked session."""
+        self.close_count += 1
+
+    def detach(self) -> None:
+        """Track Home Assistant's managed-session cleanup."""
         self.close_count += 1
 
 

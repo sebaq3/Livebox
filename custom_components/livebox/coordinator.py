@@ -1,76 +1,27 @@
 import ast
-import base64
-import hashlib
 import logging
 import re
-import secrets
-import string
 import time
 from datetime import timedelta
-from html.parser import HTMLParser
 
 import aiohttp
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from yarl import URL
 
-from .const import DEFAULT_USERNAME, DOMAIN
+from .auth import (
+    InvalidAuth,
+    RouterConnectionError,
+    async_authenticate,
+    is_login_redirect,
+)
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 _CLIENT_FIELD_RE = re.compile(r"^client_(hostname|mac|deviceType)(\d+)$", re.IGNORECASE)
-
-
-class _DataImageParser(HTMLParser):
-    """Collect data-image sources used by the router to carry login tokens."""
-
-    def __init__(self):
-        super().__init__()
-        self.sources = []
-
-    def handle_starttag(self, tag, attrs):
-        if tag.lower() == "img":
-            source = dict(attrs).get("src", "")
-            if source.startswith("data:"):
-                self.sources.append(source)
-
-
-def _decode_login_material(page):
-    """Extract the AES key, IV and httoken from the router's data image."""
-    parser = _DataImageParser()
-    parser.feed(page)
-    for source in parser.sources:
-        if len(source) <= 78:
-            continue
-        encoded = re.sub(r"[^A-Za-z0-9+/=]", "", source[78:])
-        try:
-            decoded = base64.b64decode(encoded + "=" * (-len(encoded) % 4)).decode(
-                "utf-8"
-            )
-        except ValueError, UnicodeDecodeError:
-            continue
-        if len(decoded) >= 49:
-            return decoded[:32], decoded[32:48], decoded[48:]
-    raise ValueError("El router no incluyó el material de autenticación")
-
-
-def _encode_login_field(value, key, iv):
-    """Encode a login field using the router's AES-CBC form protocol."""
-    if any(ord(char) < 21 or ord(char) > 122 for char in value):
-        raise ValueError("El router solo admite caracteres ASCII en el login")
-    encoded_value = base64.b64encode(value.encode("latin-1")).decode("ascii")
-    digest = hashlib.md5(encoded_value.encode("ascii")).hexdigest()
-    nonce = "".join(
-        secrets.choice(string.digits + string.ascii_lowercase) for _ in range(32)
-    )
-    plaintext = base64.b64encode(f"{nonce} {digest}".encode("ascii"))
-    plaintext += b"\x00" * (-len(plaintext) % 16)
-    encryptor = Cipher(
-        algorithms.AES(key.encode("latin-1")), modes.CBC(iv.encode("latin-1"))
-    ).encryptor()
-    ciphertext = encryptor.update(plaintext) + encryptor.finalize()
-    return "".join(f"%{byte:02x}" for byte in ciphertext)
+_MAX_LOGIN_ATTEMPTS = 3
 
 
 def _parse_client_devices(response_text):
@@ -195,9 +146,6 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             manufacturer="Orange",
             model="Livebox Arcadyan",
         )
-        # CookieJar con unsafe=True permite gestionar cookies en IPs locales
-        self.session = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True))
-
         super().__init__(
             hass,
             _LOGGER,
@@ -205,94 +153,55 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             update_interval=timedelta(seconds=30),
             config_entry=config_entry,
         )
+        self.session = async_create_clientsession(
+            hass,
+            cookie_jar=aiohttp.CookieJar(unsafe=True),
+            timeout=aiohttp.ClientTimeout(total=10),
+        )
 
-    def get_parent_device_identifier(self, device_key=None):
+    def get_parent_device_identifier(self):
         """Return the router device identifier for tracked clients."""
         return (DOMAIN, self.unique_id)
 
-    def get_parent_device_id(self, device_key=None):
+    def get_parent_device_id(self):
         """Return the Home Assistant device ID for the router."""
         device = dr.async_get(self.hass).async_get_device_by_identifier(
-            self.get_parent_device_identifier(device_key), self.config_entry.entry_id
+            self.get_parent_device_identifier(), self.config_entry.entry_id
         )
         return device.id if device else None
 
-    async def async_logout(self):
-        """Cierra la sesión HTTP persistente."""
-        await self.session.close()
-
     async def async_login(self):
-        """Authenticate using the encrypted form submitted by the router UI."""
-        try:
-            base_url = f"http://{self.host}:{self.port}"
-            login_url = f"{base_url}/login.htm"
-            self.session.cookie_jar.update_cookies(
-                {"lang": "sp", "display_err_msg": "yes", "menu_sel": "0"},
-                response_url=URL(base_url),
-            )
-
-            async with self.session.get(login_url, timeout=10) as response:
-                if response.status != 200:
-                    _LOGGER.error("No se pudo cargar la página de login del Livebox.")
-                    return False
-                key, iv, self.httoken = _decode_login_material(await response.text())
-
-            payload = {
-                "httoken": self.httoken,
-                "cnlvd2xh": _encode_login_field(self.password, key, iv),
-                "dfr597hf": _encode_login_field(DEFAULT_USERNAME, key, iv),
-                "login": "acceso",
-            }
-
-            async with self.session.post(
-                f"{base_url}/login.cgi",
-                data=payload,
-                headers={"Referer": login_url},
-                allow_redirects=False,
-                timeout=10,
-            ) as response:
-                has_sid = any(
-                    cookie.key.upper() == "SID" for cookie in self.session.cookie_jar
+        """Authenticate, stopping after three rejected credential attempts."""
+        for attempt in range(1, _MAX_LOGIN_ATTEMPTS + 1):
+            try:
+                self.httoken = await async_authenticate(
+                    self.session, self.host, self.port, self.password
                 )
-                _LOGGER.info(
-                    "Login Livebox: HTTP %s, cookie SID recibida: %s",
-                    response.status,
-                    has_sid,
+                _LOGGER.debug("Sesión autenticada con el Livebox.")
+                return
+            except InvalidAuth:
+                if attempt == _MAX_LOGIN_ATTEMPTS:
+                    raise ConfigEntryAuthFailed(
+                        "El Livebox rechazó las credenciales."
+                    ) from None
+                _LOGGER.debug(
+                    "El Livebox rechazó el intento de login %d/%d.",
+                    attempt,
+                    _MAX_LOGIN_ATTEMPTS,
                 )
-                if response.status == 302 and has_sid:
-                    async with self.session.get(
-                        f"{base_url}/network_connected.htm",
-                        headers={"Referer": f"{base_url}/index.htm"},
-                        timeout=10,
-                    ) as page_response:
-                        if page_response.status != 200:
-                            _LOGGER.error(
-                                "No se pudo cargar network_connected.htm (HTTP %s).",
-                                page_response.status,
-                            )
-                            return False
-                        _, _, self.httoken = _decode_login_material(
-                            await page_response.text()
-                        )
-                    _LOGGER.info("Token de consulta obtenido de la página autenticada.")
-                    return True
-                _LOGGER.error(
-                    "Falló el login del Livebox (HTTP %s, SID=%s).",
-                    response.status,
-                    has_sid,
-                )
-                return False
-
-        except Exception as err:
-            _LOGGER.error(
-                "Error de conexión al intentar autenticar en Livebox: %s", err
-            )
-            return False
 
     async def _async_update_data(self):
-        """Obtiene los dispositivos conectados usando el parámetro _tn dinámico y la cookie SID."""
-        if not self.httoken and not await self.async_login():
-            raise UpdateFailed("No se pudo autenticar en el Livebox.")
+        """Fetch connected devices using the router token and session cookie."""
+        if not self.httoken:
+            try:
+                await self.async_login()
+            except (
+                aiohttp.ClientError,
+                TimeoutError,
+                ValueError,
+                RouterConnectionError,
+            ) as err:
+                raise UpdateFailed("No se pudo autenticar en el Livebox.") from err
 
         timestamp = int(time.time() * 1000)
         url = f"http://{self.host}:{self.port}/cgi/cgi_clients.js"
@@ -302,7 +211,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                 "text/javascript, application/javascript, application/ecmascript, "
                 "application/x-ecmascript, */*; q=0.01"
             ),
-            "Accept-Language": "es-US,es;q=0.9,en-US;q=0.8,en;q=0.7,es-AR;q=0.6,es-419;q=0.5",
+            "Accept-Language": (
+                "es-US,es;q=0.9,en-US;q=0.8,en;q=0.7,es-AR;q=0.6,es-419;q=0.5"
+            ),
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
             "Pragma": "no-cache",
@@ -318,60 +229,59 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         for attempt in range(2):
             try:
                 async with self.session.get(
-                    url, params=params, headers=headers, timeout=10
+                    url, params=params, headers=headers
                 ) as response:
                     if response.status == 200:
-                        # Si devuelve texto plano/javascript con los clientes, lo procesamos o retornamos
                         text_data = await response.text()
-
-                        # Si la sesión expiró, el router a veces responde con un script de redirección al login
-                        if "login" in text_data.lower() and attempt == 0:
+                        if is_login_redirect(text_data) and attempt == 0:
                             _LOGGER.warning(
                                 "La sesión del Livebox ha expirado. Renovando..."
                             )
-                            if await self.async_login():
-                                params["_tn"] = self.httoken
-                                continue
-                            raise UpdateFailed("No se pudo autenticar en el Livebox.")
+                            self.httoken = None
+                            await self.async_login()
+                            params["_tn"] = self.httoken
+                            continue
 
                         devices = _parse_client_devices(text_data)
-                        property_names = re.findall(r'addCfg\("([^"]+)"', text_data)
-                        client_property_names = [
-                            name
-                            for name in property_names
-                            if re.search(r"client|device|host|mac", name, re.I)
-                        ]
-                        _LOGGER.info(
-                            "El CGI devolvió %d dispositivos con MAC; "
-                            "propiedades relacionadas: %s",
-                            len(devices),
-                            client_property_names,
+                        _LOGGER.debug(
+                            "El CGI devolvió %d dispositivos con MAC.", len(devices)
                         )
                         return {"devices": devices, "topology_repeaters": {}}
 
                     if response.status in (401, 403) and attempt == 0:
                         _LOGGER.warning(
-                            "La sesión del Livebox ha expirado (Código HTTP). Renovando..."
+                            "La sesión del Livebox ha expirado "
+                            "(Código HTTP). Renovando..."
                         )
-                        if await self.async_login():
-                            params["_tn"] = self.httoken
-                            continue
+                        self.httoken = None
+                        await self.async_login()
+                        params["_tn"] = self.httoken
+                        continue
 
                     raise UpdateFailed(
                         f"Error al obtener datos, código HTTP: {response.status}"
                     )
 
-            except aiohttp.ClientError as error:
+            except (aiohttp.ClientError, TimeoutError) as error:
                 if attempt == 0:
                     _LOGGER.warning(
                         "Fallo de red temporal, reintentando login: %s", error
                     )
-                    if await self.async_login():
+                    self.httoken = None
+                    try:
+                        await self.async_login()
+                    except (
+                        aiohttp.ClientError,
+                        TimeoutError,
+                        ValueError,
+                        RouterConnectionError,
+                    ) as login_error:
+                        raise UpdateFailed(
+                            "No se pudo renovar la sesión del Livebox."
+                        ) from login_error
+                    else:
                         params["_tn"] = self.httoken
                         continue
-                    raise UpdateFailed(
-                        "No se pudo renovar la sesión del Livebox."
-                    ) from error
-                raise UpdateFailed(f"Error de comunicación: {error}")
+                raise UpdateFailed(f"Error de comunicación: {error}") from error
 
         raise UpdateFailed("No se pudo mantener la sesión activa en el Livebox.")
