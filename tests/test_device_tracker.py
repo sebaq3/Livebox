@@ -85,7 +85,49 @@ async def test_tracks_router_clients(
     assert state is not None
     assert state.state == STATE_HOME
     assert state.attributes["ip"] == "192.168.1.20"
+    assert state.attributes["name"] == "Test phone"
+    assert state.attributes["active"] is True
+    assert state.attributes["key"] == "AA:BB:CC:DD:EE:01"
     assert router_session.close_count == 0
+
+
+async def test_exposes_client_details_as_diagnostic_sensors(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    router_session: MockRouterSession,
+) -> None:
+    """Show available client details as diagnostic entities on its device."""
+    router_session.client_js += (
+        ' addCfg("client_mac1", "1", "AA:BB:CC:DD:EE:01");'
+        ' addCfg("client_deviceType1", "1", "Mobile iOS");'
+    )
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    mac_unique_id = f"{config_entry.unique_id}_AA:BB:CC:DD:EE:01_mac_address"
+    ip_unique_id = f"{config_entry.unique_id}_AA:BB:CC:DD:EE:01_ip_address"
+    type_unique_id = f"{config_entry.unique_id}_AA:BB:CC:DD:EE:01_device_type"
+    mac_entity_id = registry.async_get_entity_id("sensor", DOMAIN, mac_unique_id)
+    ip_entity_id = registry.async_get_entity_id("sensor", DOMAIN, ip_unique_id)
+    type_entity_id = registry.async_get_entity_id("sensor", DOMAIN, type_unique_id)
+
+    assert mac_entity_id is not None
+    assert ip_entity_id is not None
+    assert type_entity_id is not None
+    mac_state = hass.states.get(mac_entity_id)
+    ip_state = hass.states.get(ip_entity_id)
+    type_state = hass.states.get(type_entity_id)
+    assert mac_state is not None
+    assert ip_state is not None
+    assert type_state is not None
+    assert mac_state.state == "AA:BB:CC:DD:EE:01"
+    assert ip_state.state == "192.168.1.20"
+    assert type_state.state == "Mobile iOS"
+
+    mac_entry = registry.async_get(mac_entity_id)
+    assert mac_entry is not None
+    assert mac_entry.entity_category == "diagnostic"
 
 
 async def test_adds_and_marks_devices_away(

@@ -12,6 +12,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import LiveboxConfigEntry
 from .const import CONF_TRACKING_TIMEOUT, DEFAULT_TRACKING_TIMEOUT, DOMAIN
@@ -32,11 +33,6 @@ _BASE_DEVICE_ATTRIBUTE_FIELDS: dict[str, str] = {
 }
 
 # Left side = Home Assistant attribute names, right side = raw Livebox keys.
-_WIRELESS_DEVICE_ATTRIBUTE_FIELDS: dict[str, str] = {
-    "frequency_band": "OperatingFrequencyBand",
-}
-
-
 _WIRED_INTERFACE_RE = re.compile(r"eth\d+", re.IGNORECASE)
 
 
@@ -166,7 +162,6 @@ def async_add_new_tracked_entities(
     async_add_entities(repeater_entities + client_entities)
 
 
-@callback
 class LiveboxDeviceScannerEntity(  # pyrefly: ignore[inconsistent-inheritance]
     LiveboxEntity, ScannerEntity
 ):
@@ -185,7 +180,9 @@ class LiveboxDeviceScannerEntity(  # pyrefly: ignore[inconsistent-inheritance]
         super().__init__(coordinator, description)
         self._device = device
         self._device_key = cast(str | None, device.get("Key"))
-        self._old_status = datetime.today()
+        self._last_seen: datetime | None = (
+            dt_util.utcnow() if device.get("Active") is True else None
+        )
         self._attr_is_connected = device.get("Active", False)
         self._attr_source_type = SourceType.ROUTER
         self._attr_mac_address = self._device_key
@@ -195,6 +192,11 @@ class LiveboxDeviceScannerEntity(  # pyrefly: ignore[inconsistent-inheritance]
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the device state attributes."""
         attrs = _copy_selected_fields(self._device, _BASE_DEVICE_ATTRIBUTE_FIELDS)
+        for key, value in self._device.items():
+            if value is None or value == "":
+                continue
+            attribute_name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key).lower()
+            attrs.setdefault(attribute_name, value)
 
         if _is_wired_device(self._device):
             attrs.update({"connection": "ethernet", "frequency_band": "Wired"})
@@ -254,9 +256,13 @@ class LiveboxDeviceScannerEntity(  # pyrefly: ignore[inconsistent-inheritance]
         )
         status = self._device.get("Active", False)
         if status is True:
-            self._old_status = datetime.today() + timedelta(seconds=timeout_tracking)
-        if status is False and self._old_status > datetime.today():
-            _LOGGER.debug("%s will be disconnected at %s", self.name, self._old_status)
+            return True
+        if (
+            status is False
+            and self._last_seen is not None
+            and dt_util.utcnow() - self._last_seen < timedelta(seconds=timeout_tracking)
+        ):
+            _LOGGER.debug("%s is within its disconnect grace period", self.name)
             return True
         _LOGGER.debug("Is Connected: %s", status)
         return status
@@ -273,7 +279,7 @@ class LiveboxDeviceScannerEntity(  # pyrefly: ignore[inconsistent-inheritance]
         return DeviceInfo(
             name=f"Livebox {self._device.get('Name') or 'Unknown'}",
             identifiers={(DOMAIN, device_identifier)},
-            via_device_id=self.coordinator.get_parent_device_id(self._device_key),
+            via_device_id=self.coordinator.get_parent_device_id(),
         )
 
     @callback
@@ -282,6 +288,7 @@ class LiveboxDeviceScannerEntity(  # pyrefly: ignore[inconsistent-inheritance]
         self._device = self.coordinator.data.get("devices", {}).get(
             self._device_key, {}
         )
+        if self._device.get("Active") is True:
+            self._last_seen = dt_util.utcnow()
         self._attr_ip_address = self._device.get("IPAddress")
-        self._async_update_via_device(self._device_key)
         self.async_write_ha_state()

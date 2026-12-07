@@ -18,6 +18,13 @@
           "password": "Administration password",
           "port": "Port"
         }
+      },
+      "reauth_confirm": {
+        "title": "Update Livebox password",
+        "description": "The router rejected the saved password. Enter the current administration password.",
+        "data": {
+          "password": "Administration password"
+        }
       }
     },
     "error": {
@@ -35,6 +42,22 @@
         "data": {
           "timeout_tracking": "Time before marking a device as disconnected"
         }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "mac_address": {
+        "name": "MAC address"
+      },
+      "ip_address": {
+        "name": "IP address"
+      },
+      "device_type": {
+        "name": "Device type"
+      },
+      "last_connection": {
+        "name": "Last connection"
       }
     }
   }

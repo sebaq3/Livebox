@@ -12,17 +12,21 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
-from yarl import URL
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
+from .auth import (
+    InvalidAuth,
+    RouterConnectionError,
+    async_authenticate,
+    is_login_redirect,
+)
 from .const import (
     CONF_TRACKING_TIMEOUT,
     DEFAULT_HOST,
     DEFAULT_PORT,
     DEFAULT_TRACKING_TIMEOUT,
-    DEFAULT_USERNAME,
     DOMAIN,
 )
-from .coordinator import _decode_login_material, _encode_login_field
 
 DATA_SCHEMA = vol.Schema(
     {
@@ -61,62 +65,38 @@ class LiveboxFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             CONF_PASSWORD: password,
             CONF_PORT: user_input.get(CONF_PORT, DEFAULT_PORT),
         }
+        session = async_create_clientsession(
+            self.hass,
+            cookie_jar=aiohttp.CookieJar(unsafe=True),
+            timeout=aiohttp.ClientTimeout(total=10),
+            auto_cleanup=False,
+        )
         try:
             base_url = f"http://{host}:{data[CONF_PORT]}"
-            login_url = f"{base_url}/login.htm"
-            async with aiohttp.ClientSession(
-                cookie_jar=aiohttp.CookieJar(unsafe=True)
-            ) as session:
-                session.cookie_jar.update_cookies(
-                    {"lang": "sp", "display_err_msg": "yes", "menu_sel": "0"},
-                    response_url=URL(base_url),
-                )
-                async with session.get(login_url, timeout=10) as response:
-                    if response.status != 200:
-                        return None, {"base": "cannot_connect"}
-                    key, iv, token = _decode_login_material(await response.text())
-
-                payload = {
-                    "httoken": token,
-                    "cnlvd2xh": _encode_login_field(password, key, iv),
-                    "dfr597hf": _encode_login_field(DEFAULT_USERNAME, key, iv),
-                    "login": "acceso",
-                }
-                async with session.post(
-                    f"{base_url}/login.cgi",
-                    data=payload,
-                    headers={"Referer": login_url},
-                    allow_redirects=False,
-                    timeout=10,
-                ) as response:
-                    has_sid = any(
-                        cookie.key.upper() == "SID" for cookie in session.cookie_jar
-                    )
-                    if response.status != 302 or not has_sid:
-                        return None, {"base": "login_incorrect"}
-
-                async with session.get(
-                    f"{base_url}/network_connected.htm",
-                    headers={"Referer": f"{base_url}/index.htm"},
-                    timeout=10,
-                ) as response:
-                    if response.status != 200:
-                        return None, {"base": "cannot_connect"}
-                    _, _, token = _decode_login_material(await response.text())
-
-                timestamp = int(time() * 1000)
-                async with session.get(
-                    f"{base_url}/cgi/cgi_clients.js",
-                    params={"_tn": token, "_t": timestamp, "_": timestamp},
-                    timeout=10,
-                ) as response:
-                    if response.status != 200:
-                        return None, {"base": "cannot_connect"}
-                    if "login" in (await response.text()).lower():
-                        return None, {"base": "login_incorrect"}
-        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            token = await async_authenticate(session, host, data[CONF_PORT], password)
+            timestamp = int(time() * 1000)
+            async with session.get(
+                f"{base_url}/cgi/cgi_clients.js",
+                params={"_tn": token, "_t": timestamp, "_": timestamp},
+            ) as response:
+                if response.status in (401, 403):
+                    return None, {"base": "login_incorrect"}
+                if response.status != 200:
+                    return None, {"base": "cannot_connect"}
+                if is_login_redirect(await response.text()):
+                    return None, {"base": "login_incorrect"}
+        except InvalidAuth:
+            return None, {"base": "login_incorrect"}
+        except (
+            aiohttp.ClientError,
+            TimeoutError,
+            ValueError,
+            RouterConnectionError,
+        ) as err:
             _LOGGER.warning("Unable to validate Livebox connection: %s", err)
             return None, {"base": "cannot_connect"}
+        finally:
+            session.detach()
 
         return data, {}
 
@@ -171,6 +151,36 @@ class LiveboxFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self._get_data_schema(entry.data),
+            errors=errors,
+        )
+
+    async def async_step_reauth(
+        self, _entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Start reauthentication after the router rejects stored credentials."""
+        entry = self._get_reauth_entry()
+        await self.async_set_unique_id(entry.unique_id)
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: Mapping[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Request a replacement router password."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data, errors = await self._async_validate_input(
+                {
+                    **entry.data,
+                    CONF_PASSWORD: user_input[CONF_PASSWORD],
+                }
+            )
+            if data:
+                return self.async_update_reload_and_abort(entry, data=data)
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({vol.Required(CONF_PASSWORD): str}),
             errors=errors,
         )
 

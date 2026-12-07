@@ -18,6 +18,13 @@
           "password": "Mot de passe administrateur",
           "port": "Port"
         }
+      },
+      "reauth_confirm": {
+        "title": "Mettre à jour le mot de passe Livebox",
+        "description": "Le routeur a refusé le mot de passe enregistré. Saisissez le mot de passe administrateur actuel.",
+        "data": {
+          "password": "Mot de passe administrateur"
+        }
       }
     },
     "error": {
