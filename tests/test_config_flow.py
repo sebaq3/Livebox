@@ -120,6 +120,7 @@ async def test_reconfigure_updates_entry(
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], updated_data
     )
+    await hass.async_block_till_done()
 
     assert result["type"] == FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
@@ -179,6 +180,7 @@ async def test_reauth_updates_saved_password(
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"password": "updated-password"}
     )
+    await hass.async_block_till_done()
 
     assert result["type"] == FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
