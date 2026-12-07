@@ -44,5 +44,21 @@
         }
       }
     }
+  },
+  "entity": {
+    "sensor": {
+      "mac_address": {
+        "name": "Dirección MAC"
+      },
+      "ip_address": {
+        "name": "Dirección IP"
+      },
+      "device_type": {
+        "name": "Tipo de dispositivo"
+      },
+      "last_connection": {
+        "name": "Última conexión"
+      }
+    }
   }
 }

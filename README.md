@@ -46,7 +46,7 @@ HACS detecta las versiones publicadas en GitHub. Para publicar la siguiente:
    versionado semántico.
 2. Confirma los cambios y súbelos a la rama principal de GitHub.
 3. Crea y sube una etiqueta con exactamente la misma versión, por ejemplo:
-   `git tag 0.2.0` y `git push origin 0.2.0`.
+   para esta actualización, `git tag 0.2.1` y `git push origin 0.2.1`.
 4. El flujo de GitHub Actions crea el Release; cuando HACS lo encuentre, el usuario
    podrá instalarlo desde **HACS → Integraciones → Livebox → Actualizar**.
 

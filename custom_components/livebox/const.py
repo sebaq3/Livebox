@@ -1,7 +1,7 @@
 """Constants for the Livebox device tracker."""
 
 DOMAIN = "livebox"
-PLATFORMS = ["device_tracker"]
+PLATFORMS = ["device_tracker", "sensor"]
 
 DEFAULT_USERNAME = "admin"
 DEFAULT_HOST = "192.168.1.1"
