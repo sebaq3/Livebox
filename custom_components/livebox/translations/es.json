@@ -1,0 +1,48 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configurar Livebox Arcadyan",
+        "description": "La conexión al router usa HTTP sin cifrar. Usa esta integración solo en una red local confiable; alguien con acceso a la red podría interceptar tus credenciales o la sesión del router.",
+        "data": {
+          "host": "Dirección del router",
+          "password": "Contraseña de administración",
+          "port": "Puerto"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigurar Livebox Arcadyan",
+        "description": "La conexión al router usa HTTP sin cifrar. Usa esta integración solo en una red local confiable; alguien con acceso a la red podría interceptar tus credenciales o la sesión del router.",
+        "data": {
+          "host": "Dirección del router",
+          "password": "Contraseña de administración",
+          "port": "Puerto"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Actualizar contraseña del Livebox",
+        "description": "El router rechazó la contraseña guardada. Introduce la contraseña de administración actual.",
+        "data": {
+          "password": "Contraseña de administración"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "No se pudo conectar al router",
+      "login_incorrect": "La contraseña es incorrecta o el router rechazó el inicio de sesión"
+    },
+    "abort": {
+      "already_configured": "Este router ya está configurado"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Seguimiento de dispositivos",
+        "data": {
+          "timeout_tracking": "Tiempo antes de marcar un dispositivo como desconectado"
+        }
+      }
+    }
+  }
+}

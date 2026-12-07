@@ -6,11 +6,11 @@ import pytest
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-from custom_components.livebox.coordinator import (
+from custom_components.livebox.auth import (
     _decode_login_material,
     _encode_login_field,
-    _parse_client_devices,
 )
+from custom_components.livebox.coordinator import _parse_client_devices
 
 from .helpers import MockRouterSession
 
@@ -39,12 +39,21 @@ def test_encode_login_field() -> None:
     )
     assert encoded.startswith("%")
 
-    with pytest.raises(ValueError, match="caracteres ASCII"):
+    with pytest.raises(ValueError, match="ASCII imprimible"):
         _encode_login_field(
             "contraseña",
             "0123456789abcdef0123456789abcdef",
             "0123456789abcdef",
         )
+
+
+def test_encode_login_field_accepts_printable_ascii_symbols() -> None:
+    """Allow printable punctuation that the encrypted form can encode."""
+    assert _encode_login_field(
+        "password ~{}|",
+        "0123456789abcdef0123456789abcdef",
+        "0123456789abcdef",
+    ).startswith("%")
 
 
 def test_parse_online_dhcp_and_configured_clients() -> None:
@@ -93,6 +102,60 @@ async def test_refresh_reauthenticates_after_login_page(
 
     assert router_session.login_count == 2
     assert config_entry.runtime_data.data["devices"]
+
+
+async def test_client_name_containing_login_does_not_reauthenticate(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    router_session: MockRouterSession,
+) -> None:
+    """Do not treat the word login in a device name as an expired session."""
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    router_session.cgi_responses = [
+        (
+            200,
+            MockRouterSession.client_response(
+                [("login camera", "192.168.1.22", "AA:BB:CC:DD:EE:02", "Online")]
+            ),
+        )
+    ]
+    await config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    assert router_session.login_count == 1
+    assert config_entry.runtime_data.data["devices"]["AA:BB:CC:DD:EE:02"]["Active"]
+
+
+async def test_refresh_recovers_from_timeout(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    router_session: MockRouterSession,
+) -> None:
+    """Retry client polling after a timeout using a renewed router session."""
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    router_session.cgi_timeout_count = 1
+
+    await config_entry.runtime_data.async_refresh()
+
+    assert router_session.login_count == 2
+    assert config_entry.runtime_data.data["devices"]
+
+
+async def test_invalid_credentials_stop_after_three_attempts(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    router_session: MockRouterSession,
+) -> None:
+    """Stop automatic credential attempts after three router rejections."""
+    router_session.login_success = False
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert router_session.login_count == 3
 
 
 async def test_setup_retries_when_client_cgi_fails(

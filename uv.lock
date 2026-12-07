@@ -1124,7 +1124,7 @@ wheels = [
 ]
 
 [[package]]
-name = "hass-livebox-component"
+name = "hass-livebox"
 version = "0.0.0"
 source = { virtual = "." }
 

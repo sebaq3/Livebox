@@ -18,6 +18,13 @@
           "password": "Administration password",
           "port": "Port"
         }
+      },
+      "reauth_confirm": {
+        "title": "Update Livebox password",
+        "description": "The router rejected the saved password. Enter the current administration password.",
+        "data": {
+          "password": "Administration password"
+        }
       }
     },
     "error": {

@@ -85,6 +85,9 @@ async def test_tracks_router_clients(
     assert state is not None
     assert state.state == STATE_HOME
     assert state.attributes["ip"] == "192.168.1.20"
+    assert state.attributes["name"] == "Test phone"
+    assert state.attributes["active"] is True
+    assert state.attributes["key"] == "AA:BB:CC:DD:EE:01"
     assert router_session.close_count == 0
 
 

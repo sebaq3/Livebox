@@ -18,6 +18,13 @@
           "password": "Contraseña de administración",
           "port": "Puerto"
         }
+      },
+      "reauth_confirm": {
+        "title": "Actualizar contraseña del Livebox",
+        "description": "El router rechazó la contraseña guardada. Introduce la contraseña de administración actual.",
+        "data": {
+          "password": "Contraseña de administración"
+        }
       }
     },
     "error": {
