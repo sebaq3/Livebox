@@ -18,6 +18,13 @@
           "password": "Contraseña de administración",
           "port": "Puerto"
         }
+      },
+      "reauth_confirm": {
+        "title": "Actualizar contraseña del Livebox",
+        "description": "El router rechazó la contraseña guardada. Introduce la contraseña de administración actual.",
+        "data": {
+          "password": "Contraseña de administración"
+        }
       }
     },
     "error": {
@@ -35,6 +42,22 @@
         "data": {
           "timeout_tracking": "Tiempo antes de marcar un dispositivo como desconectado"
         }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "mac_address": {
+        "name": "Dirección MAC"
+      },
+      "ip_address": {
+        "name": "Dirección IP"
+      },
+      "device_type": {
+        "name": "Tipo de dispositivo"
+      },
+      "last_connection": {
+        "name": "Última conexión"
       }
     }
   }
